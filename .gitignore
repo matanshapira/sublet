@@ -1,0 +1,24 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*cookies*
+*secret*
+
+# Cached scraped data, exports & imports
+fb-search/
+import/
+*.har
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
