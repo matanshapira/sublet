@@ -1305,7 +1305,7 @@ def ingest_airbnb_items(
     run_id: str,
     scraped_at: str,
     checkin: str = "2027-01-04",
-    checkout: str = "2027-01-24",
+    checkout: str = "2027-01-22",
     default_currency: str = "USD",
     fx_usd_to_ils: float = 3.65,
 ) -> int:
@@ -1514,7 +1514,7 @@ def cmd_fetch_yad2(args: argparse.Namespace) -> None:
 
 
 def cmd_fetch_airbnb(args: argparse.Namespace) -> None:
-    checkin, checkout = "2027-01-04", "2027-01-24"
+    checkin, checkout = args.checkin, args.checkout
     if args.fallback:
         actor_id = ACTORS["airbnb_triangle"]
         actor_input = {
@@ -1653,6 +1653,8 @@ def main() -> None:
     p_y.set_defaults(func=cmd_fetch_yad2)
 
     p_a = sub.add_parser("fetch-airbnb", help="Fetch Airbnb entire-home 2+BR listings (city-level) via Apify")
+    p_a.add_argument("--checkin", default="2027-01-04", help="Check-in date YYYY-MM-DD")
+    p_a.add_argument("--checkout", default="2027-01-22", help="Check-out date YYYY-MM-DD")
     p_a.add_argument("--max-usd", type=float, default=0.75, help="Mandatory maxTotalChargeUsd cap")
     p_a.add_argument("--limit-per-url", type=int, default=150)
     p_a.add_argument("--fallback", action="store_true", help="Use tri_angle/airbnb-scraper with native ILS")

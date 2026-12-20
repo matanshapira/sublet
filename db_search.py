@@ -56,19 +56,13 @@ SOURCES_META = [
     {"id": "telavivsublets", "label": "TelAvivSublets"},
     {"id": "subletle", "label": "Subletle"},
     {"id": "facebook_marketplace", "label": "FB Marketplace"},
-    {"id": "subletisrael", "label": "SubletIsrael"},
     {"id": "subletli", "label": "Subletli"},
-    {"id": "homytlv", "label": "HOMY TLV"},
-    {"id": "tlv2go", "label": "TLV2GO"},
     {"id": "holyguest", "label": "HolyGuest (direct)"},
     {"id": "feelhome", "label": "Feelhome (direct)"},
-    {"id": "tellavista", "label": "Tellavista (direct)"},
     {"id": "cozyrentals", "label": "CozyRentals (TLV/RG/Giv)"},
-    {"id": "myguesttlv", "label": "MyGuestTLV (direct)"},
     {"id": "israpart", "label": "IsrApart (TLV/RG)"},
-    {"id": "seanrent", "label": "Sea N' Rent (direct)"},
     {"id": "yad2", "label": "Yad2"},
-    {"id": "airbnb", "label": "Airbnb (-20% direct)"},
+    {"id": "airbnb", "label": "Airbnb"},
 ]
 
 _REGION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -726,23 +720,17 @@ def load_all_items(db_path: Path) -> list[dict]:
             **{k: flags[k] for k in ("is_seeking", "is_roommate", "is_broker_or_rental", "is_couple_only", "is_long_term", "is_weekend_only", "is_unrelated")},
         })
 
-    # 6. Extra web sites (HOMY TLV, TLV2GO, SubletIsrael, Subletli, HolyGuest, Feelhome, Tellavista, CozyRentals, MyGuestTLV, IsrApart, Sea N' Rent)
+    # 6. Extra web sites (Subletli, HolyGuest, Feelhome, CozyRentals, IsrApart)
     _EXTRA_GROUP_MAP = {
-        "homytlv": ("homytlv.com", "HOMY TLV"),
-        "tlv2go": ("tlv2go.com", "TLV2GO"),
-        "subletisrael": ("subletisrael.co.il", "SubletIsrael"),
         "subletli": ("subletli.com", "Subletli"),
         "holyguest": ("booking.holyguest.com", "HolyGuest"),
         "feelhome": ("feelhome.co.il", "Feelhome"),
-        "tellavista": ("tellavista.com", "Tellavista"),
         "cozyrentals": ("cozyrentals.co.il", "CozyRentals"),
-        "myguesttlv": ("myguesttlv.com", "MyGuestTLV"),
         "israpart": ("israpart.com", "IsrApart"),
-        "seanrent": ("booking.seanrent.com", "Sea N' Rent"),
     }
     try:
         for src, lid, url, title, area, rc, br, ptxt, dtxt, desc, imgs_j, raw_j in conn.execute(
-            "SELECT source, listing_id, url, title, area, rooms, bedrooms, price_text, dates_text, description, images_json, raw_json FROM extra_web_listings WHERE source NOT IN ('telavivhome', 'staymaster')"
+            "SELECT source, listing_id, url, title, area, rooms, bedrooms, price_text, dates_text, description, images_json, raw_json FROM extra_web_listings WHERE source NOT IN ('telavivhome', 'staymaster', 'tellavista', 'myguesttlv', 'seanrent', 'subletisrael', 'homytlv', 'tlv2go')"
         ):
             raw_obj = {}
             try:
@@ -882,7 +870,7 @@ def load_all_items(db_path: Path) -> list[dict]:
     except sqlite3.Error:
         pass
 
-    # 8. Airbnb listings (Apify, applying -20% direct-contact discount: 15% fee + 5% negotiation)
+    # 8. Airbnb listings (Apify, raw listed price — no -20% discount)
     try:
         for (
             lid, url, title, city, nb, room_type, br, beds, baths, max_g, lat, lng,
@@ -904,12 +892,12 @@ def load_all_items(db_path: Path) -> list[dict]:
                 coord_reg = classify_region_by_coords(lat, lng)
                 if coord_reg != "unknown_tlv":
                     region = coord_reg
-            m_ils = int(round(dmo_ils)) if dmo_ils else None
-            n_ils = int(round(dnight_ils)) if dnight_ils else None
-            if dtot_ils and ltot_ils:
+            n_ils = int(round(ltot_ils / (nights or 18))) if ltot_ils else (int(round(lmo_ils / 30.0)) if lmo_ils else None)
+            m_ils = int(round(lmo_ils)) if lmo_ils else (int(round(n_ils * 30)) if n_ils else None)
+            if ltot_ils:
                 fx_note = f" @ {fx:.2f}" if lcurr and lcurr != "ILS" else ""
                 price_str = (
-                    f"~{int(round(dtot_ils)):,} ₪ direct (-20% from {int(round(ltot_ils)):,} ₪{fx_note}) "
+                    f"~{int(round(ltot_ils)):,} ₪ ({nights or 18}n{fx_note}) "
                     f"· ~{m_ils:,} ₪/mo (~{n_ils:,} ₪/n)"
                 )
             else:
@@ -919,7 +907,7 @@ def load_all_items(db_path: Path) -> list[dict]:
             items.append({
                 "uid": f"airbnb:{lid}",
                 "source": "airbnb",
-                "group": f"Airbnb (-20% direct{f' · ★{rating:.2f}' if rating else ''})",
+                "group": f"Airbnb{f' · ★{rating:.2f}' if rating else ''}",
                 "permalink": url,
                 "poster": host_name or f"Airbnb #{lid}",
                 "title": title or area or f"Airbnb #{lid}",

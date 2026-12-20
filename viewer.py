@@ -219,7 +219,7 @@ def lookup_cache(conn: sqlite3.Connection, entry: dict) -> dict:
             ab_id = m_ab.group(1) if m_ab else None
             try:
                 row = conn.execute(
-                    "SELECT title, city, neighborhood, room_type, bedrooms, beds, bathrooms, max_guests, checkin, checkout, nights, listed_total_ils, direct_total_ils, direct_monthly_ils, direct_nightly_ils, description, images_json, lat, lng FROM airbnb_listings WHERE listing_id = ? OR url = ?",
+                    "SELECT title, city, neighborhood, room_type, bedrooms, beds, bathrooms, max_guests, checkin, checkout, nights, listed_total_ils, listed_monthly_ils, description, images_json, lat, lng FROM airbnb_listings WHERE listing_id = ? OR url = ?",
                     (ab_id or "", u),
                 ).fetchone()
             except sqlite3.Error:
@@ -227,21 +227,24 @@ def lookup_cache(conn: sqlite3.Connection, entry: dict) -> dict:
             if row:
                 title = row[0] or title
                 if not full_text:
-                    full_text = row[15] or ""
-                for img in json.loads(row[16] or "[]"):
+                    full_text = row[13] or ""
+                for img in json.loads(row[14] or "[]"):
                     if isinstance(img, str) and img.startswith("http") and img not in images:
                         images.append(img)
                 area_s = ", ".join(p for p in (row[2], row[1]) if p)
                 if area_s:
                     meta.setdefault("area", area_s)
-                if row[17] is not None and row[18] is not None:
-                    meta.setdefault("lat", row[17])
-                    meta.setdefault("lng", row[18])
+                if row[15] is not None and row[16] is not None:
+                    meta.setdefault("lat", row[15])
+                    meta.setdefault("lng", row[16])
                 meta.setdefault("size", f"{row[4] or '?'}BR / {row[5] or '?'} beds / {row[6] or '?'} bath / max {row[7] or '?'}")
                 if row[8] or row[9]:
-                    meta.setdefault("dates", f"{row[8] or '?'} → {row[9] or '?'} ({row[10] or 20}n)")
-                if row[12] and row[11]:
-                    meta.setdefault("price", f"~{int(round(row[12])):,} ₪ direct (-20% from {int(round(row[11])):,} ₪) · ~{int(round(row[13])):,} ₪/mo")
+                    meta.setdefault("dates", f"{row[8] or '?'} → {row[9] or '?'} ({row[10] or 18}n)")
+                if row[11]:
+                    n_cnt = row[10] or 18
+                    n_ils = int(round(row[11] / n_cnt))
+                    m_ils = int(round(row[12])) if row[12] else int(round(n_ils * 30))
+                    meta.setdefault("price", f"~{int(round(row[11])):,} ₪ ({n_cnt}n) · ~{m_ils:,} ₪/mo (~{n_ils:,} ₪/n)")
 
     phone_candidates.append(full_text)
     phone, wa = None, None
@@ -314,7 +317,7 @@ def build_payload(tracking_path: Path, db_path: Path) -> dict:
     # Sort: pending (reported) A -> B -> C, then yes, messaged, rejected
     def sort_key(it: dict) -> tuple[int, int, int]:
         st = (it["status"] or "").lower()
-        st_rank = 1 if st == "yes" else (2 if "messaged" in st else (3 if st == "rejected" else 0))
+        st_rank = 1 if st == "yes" else (2 if st == "maybe" else (3 if "messaged" in st else (4 if st == "rejected" else 0)))
         return (st_rank, TIER_ORDER.get(it["tier"], 9), it["reported_no"] or 999)
 
     items.sort(key=sort_key)
@@ -429,6 +432,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .b-B { background: #451a03; color: #fcd34d; }
   .b-C { background: #312e81; color: #c7d2fe; }
   .b-yes { background: var(--yes-bg); color: #4ade80; border: 1px solid #16a34a; }
+  .b-maybe { background: #451a03; color: #fcd34d; border: 1px solid #d97706; }
   .b-rejected { background: var(--no-bg); color: #fca5a5; border: 1px solid #dc2626; }
   .b-messaged { background: var(--msg-bg); color: #93c5fd; border: 1px solid #2563eb; }
   .b-reported { background: #1e293b; color: #cbd5e1; border: 1px solid #475569; }
@@ -443,13 +447,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .btn { border: none; border-radius: 9px; padding: 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
   .btn-yes { background: var(--yes); color: #fff; }
   .btn-yes:hover { filter: brightness(1.1); }
+  .btn-maybe { background: #d97706; color: #fff; }
+  .btn-maybe:hover { filter: brightness(1.1); }
   .btn-msg { background: var(--msg); color: #fff; }
   .btn-no { background: var(--no); color: #fff; }
   .btn-no:hover { filter: brightness(1.1); }
   .btn-sec { background: var(--panel2); color: var(--text); border: 1px solid var(--border); font-size: 13px; padding: 9px 13px; }
   .btn-wa { background: #15803d; color: #fff; font-size: 13px; padding: 9px 13px; }
-  .verdict-box { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .verdict-box input { flex: 1; min-width: 220px; background: #0b1220; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  .verdict-box { display: flex; flex-direction: column; gap: 8px; }
+  .verdict-row { display: flex; gap: 8px; align-items: flex-start; }
+  .verdict-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .verdict-box textarea, .db-note-ta { flex: 1; width: 100%; min-width: 260px; min-height: 76px; background: #0b1220; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font-size: 13px; font-family: inherit; line-height: 1.45; resize: vertical; }
   .reason-pill { background: #1e293b; color: #fca5a5; border: 1px solid #7f1d1d; border-radius: 999px; padding: 4px 10px; font-size: 11px; cursor: pointer; }
   .reason-pill:hover { background: #7f1d1d; color: #fff; }
   .gallery { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
@@ -490,7 +498,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <button class="mode-btn active" id="modeShortBtn" onclick="setMode('shortlist')">📋 Shortlist</button>
       <button class="mode-btn" id="modeDbBtn" onclick="setMode('db')">🔎 Explore All DB</button>
     </div>
-    <span class="kbd-hint" id="kbdHint">Keys: <b>Y</b> Yes · <b>M</b> Messaged · <b>N</b> No · <b>O</b> Open · <b>←/→</b> Nav</span>
+    <span class="kbd-hint" id="kbdHint">Keys: <b>Y</b> Yes · <b>?</b>/<b>B</b> Maybe · <b>M</b> Messaged · <b>N</b> No · <b>O</b> Open · <b>←/→</b> Nav</span>
   </div>
   <div class="stats" id="tabs"></div>
   <button class="btn-top" id="openYesBtn">Open All YES in Tabs</button>
@@ -583,7 +591,7 @@ function loadUiState(validRegionIds) {
             sources: Array.isArray(saved.db_q.sources) ? saved.db_q.sources : DB_Q.sources,
           };
         }
-        const validFilters = new Set(['pending', 'A', 'B', 'C', 'yes', 'messaged', 'rejected', 'all']);
+        const validFilters = new Set(['pending', 'A', 'B', 'C', 'yes', 'maybe', 'messaged', 'rejected', 'all']);
         if (typeof saved.filter === 'string' && validFilters.has(saved.filter)) {
           FILTER = saved.filter;
         }
@@ -749,7 +757,7 @@ function renderDbSidebar() {
     return;
   }
   el.innerHTML = vis.map(it => {
-    const trkBadge = it.tracking_no ? `<span class="badge b-${esc((it.tracking_status||'').includes('messaged')?'messaged':(it.tracking_status==='yes'?'yes':(it.tracking_status==='rejected'?'rejected':'reported')))}">#${it.tracking_no} ${esc(it.tracking_status)}</span>` : '';
+    const trkBadge = it.tracking_no ? `<span class="badge b-${esc((it.tracking_status||'').includes('messaged')?'messaged':(it.tracking_status==='yes'?'yes':(it.tracking_status==='maybe'?'maybe':(it.tracking_status==='rejected'?'rejected':'reported'))))}">#${it.tracking_no} ${esc(it.tracking_status)}</span>` : '';
     const rmTxt = it.rooms ? `${it.rooms}r` : '?r';
     const prTxt = it.monthly_ils ? `~${it.monthly_ils.toLocaleString()}₪` : (it.price_str || '?');
     return `<div class="list-item ${it.uid===DB_SELECTED_UID?'selected':''}" onclick="selectDbItem('${esc(it.uid)}')">
@@ -768,6 +776,22 @@ function selectDbItem(uid) {
   DB_IMG_IDX = 0;
   renderDbSidebar();
   renderDbDetail();
+}
+
+function isAirbnbItem(it) {
+  return it && (it.source === 'airbnb' || (it.permalink || '').includes('airbnb.com'));
+}
+
+function directSearchUrl(title, area) {
+  const parts = String(title || '').split('—');
+  const cleanTitle = (parts.length > 1 ? parts.slice(1).join('—') : parts[0]).trim();
+  const city = String(area || '').split(',').pop().trim() || 'Tel Aviv';
+  const q = `"${cleanTitle}" ${city} -site:airbnb.com`;
+  return 'https://www.google.com/search?q=' + encodeURIComponent(q);
+}
+
+function googleLensUrl(imgUrl) {
+  return 'https://lens.google.com/uploadbyurl?url=' + encodeURIComponent(imgUrl);
 }
 
 function renderDbDetail() {
@@ -808,14 +832,17 @@ function renderDbDetail() {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn btn-sec" href="${esc(it.permalink)}" target="_blank" rel="noopener">Open Original ↗</a>
+        ${isAirbnbItem(it) ? `<a class="btn btn-sec" href="${esc(directSearchUrl(it.title, it.area))}" target="_blank" rel="noopener">🔎 Find Direct</a>` : ''}
+        ${isAirbnbItem(it) && imgs[DB_IMG_IDX || 0] ? `<a class="btn btn-sec" href="${esc(googleLensUrl(imgs[DB_IMG_IDX || 0]))}" target="_blank" rel="noopener">🖼️ Google Lens</a>` : ''}
         ${it.whatsapp_url ? `<a class="btn btn-wa" href="${esc(it.whatsapp_url)}" target="_blank" rel="noopener">WhatsApp ↗</a>` : ''}
       </div>
     </div>
     <div class="actions-bar">
       <button class="btn btn-yes" onclick="trackDbVerdict('yes')">✓ YES (Add to Shortlist)</button>
+      <button class="btn btn-maybe" onclick="trackDbVerdict('maybe')">? MAYBE</button>
       <button class="btn btn-msg" onclick="trackDbVerdict('messaged')">💬 MESSAGED</button>
       <button class="btn btn-no" onclick="trackDbVerdict('rejected')">✕ NO (Hide / Reject)</button>
-      <input id="dbVerdictNote" class="f-in" style="flex:1;min-width:180px;padding:8px 10px" type="text" placeholder="Optional note...">
+      <textarea id="dbVerdictNote" class="f-in db-note-ta" rows="2" dir="auto" style="min-height:56px;flex:1;min-width:260px" placeholder="Optional multiline note..."></textarea>
     </div>
     <div class="meta-row">${metaChips}</div>
     ${galleryHtml}
@@ -857,6 +884,7 @@ function renderDbAll() {
 function statusBucket(it) {
   const s = (it.status || '').toLowerCase();
   if (s === 'yes') return 'yes';
+  if (s === 'maybe') return 'maybe';
   if (s.includes('messaged')) return 'messaged';
   if (s === 'rejected') return 'rejected';
   return 'pending';
@@ -917,6 +945,7 @@ function renderShortlistBar() {
     const inTab =
       FILTER === 'pending' ? sb === 'pending' :
       FILTER === 'yes' ? sb === 'yes' :
+      FILTER === 'maybe' ? sb === 'maybe' :
       FILTER === 'messaged' ? sb === 'messaged' :
       FILTER === 'rejected' ? sb === 'rejected' :
       (FILTER === 'A' || FILTER === 'B' || FILTER === 'C') ? (it.tier === FILTER && sb !== 'rejected') :
@@ -949,6 +978,7 @@ function visibleItems() {
     const sb = statusBucket(it);
     if (FILTER === 'pending') return sb === 'pending';
     if (FILTER === 'yes') return sb === 'yes';
+    if (FILTER === 'maybe') return sb === 'maybe';
     if (FILTER === 'messaged') return sb === 'messaged';
     if (FILTER === 'rejected') return sb === 'rejected';
     if (FILTER === 'A' || FILTER === 'B' || FILTER === 'C') return it.tier === FILTER && sb !== 'rejected';
@@ -975,7 +1005,7 @@ function toast(msg) {
 
 function renderTabs() {
   const filtered = ALL.filter(inShortRegions);
-  const counts = { pending: 0, A: 0, B: 0, C: 0, yes: 0, messaged: 0, rejected: 0, all: filtered.length };
+  const counts = { pending: 0, A: 0, B: 0, C: 0, yes: 0, maybe: 0, messaged: 0, rejected: 0, all: filtered.length };
   for (const it of filtered) {
     const sb = statusBucket(it);
     counts[sb]++;
@@ -987,6 +1017,7 @@ function renderTabs() {
     ['B', `Tier B (${counts.B})`],
     ['C', `Tier C (${counts.C})`],
     ['yes', `YES (${counts.yes})`],
+    ['maybe', `Maybe (${counts.maybe})`],
     ['messaged', `Messaged (${counts.messaged})`],
     ['rejected', `Rejected (${counts.rejected})`],
     ['all', `All (${counts.all})`],
@@ -1017,7 +1048,7 @@ function renderSidebar() {
   el.innerHTML = vis.map(it => {
     const sb = statusBucket(it);
     const tierCls = it.tier === 'A' ? 'b-A' : it.tier === 'B' ? 'b-B' : 'b-C';
-    const stCls = sb === 'yes' ? 'b-yes' : sb === 'rejected' ? 'b-rejected' : sb === 'messaged' ? 'b-messaged' : 'b-reported';
+    const stCls = sb === 'yes' ? 'b-yes' : sb === 'maybe' ? 'b-maybe' : sb === 'rejected' ? 'b-rejected' : sb === 'messaged' ? 'b-messaged' : 'b-reported';
     return `<div class="list-item ${it.reported_no===SELECTED_NO?'selected':''}" onclick="selectItem(${it.reported_no})">
       <div class="row-top">
         <span><b>#${it.reported_no}</b> · <span class="badge ${tierCls}">Tier ${it.tier}</span> · ${esc(it.source)}</span>
@@ -1035,6 +1066,7 @@ function esc(s) {
 }
 
 function selectItem(no) {
+  flushNoteAutoSave();
   SELECTED_NO = no;
   IMG_IDX = 0;
   renderAll();
@@ -1080,12 +1112,15 @@ function renderDetail() {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn btn-sec" href="${esc(it.permalink)}" target="_blank" rel="noopener">Open Original ↗</a>
+        ${isAirbnbItem(it) ? `<a class="btn btn-sec" href="${esc(directSearchUrl(it.title, (it.meta||{}).area))}" target="_blank" rel="noopener">🔎 Find Direct</a>` : ''}
+        ${isAirbnbItem(it) && imgs[IMG_IDX || 0] ? `<a class="btn btn-sec" href="${esc(googleLensUrl(imgs[IMG_IDX || 0]))}" target="_blank" rel="noopener">🖼️ Google Lens</a>` : ''}
         ${it.whatsapp_url ? `<a class="btn btn-wa" href="${esc(it.whatsapp_url)}" target="_blank" rel="noopener">WhatsApp ↗</a>` : ''}
       </div>
     </div>
 
     <div class="actions-bar">
       <button class="btn btn-yes" onclick="submitVerdict('yes')">✓ YES (Keep)</button>
+      <button class="btn btn-maybe" onclick="submitVerdict('maybe')">? MAYBE</button>
       <button class="btn btn-msg" onclick="submitVerdict('messaged')">💬 MESSAGED</button>
       <button class="btn btn-no" onclick="submitVerdict('rejected')">✕ NO (Reject)</button>
       <button class="btn btn-sec" onclick="submitVerdict('reported')">↺ Reset</button>
@@ -1095,8 +1130,16 @@ function renderDetail() {
     </div>
 
     <div class="verdict-box">
-      <input id="verdictInput" type="text" placeholder="Optional note / reason (or click a quick reject reason)..." value="${esc(it.verdict)}">
-      ${reasons.map(r => `<button class="reason-pill" onclick="quickReject('${esc(r)}')">✕ ${esc(r)}</button>`).join('')}
+      <div class="verdict-row">
+        <textarea id="verdictInput" rows="3" dir="auto" placeholder="Comments / notes about this apartment (auto-saves as you type, Cmd/Ctrl+Enter to save now)..." oninput="scheduleNoteAutoSave()" onblur="flushNoteAutoSave()" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();saveNoteOnly(false);}">${esc(it.verdict)}</textarea>
+        <div style="display:flex;flex-direction:column;gap:4px;align-items:center">
+          <button class="btn btn-sec" style="white-space:nowrap" onclick="saveNoteOnly(false)">💾 Save note</button>
+          <span id="noteSaveState" style="font-size:11px;color:var(--muted);min-width:58px;text-align:center">${(it.verdict || '').trim() ? '✓ Saved' : ''}</span>
+        </div>
+      </div>
+      <div class="verdict-pills">
+        ${reasons.map(r => `<button class="reason-pill" onclick="quickReject('${esc(r)}')">✕ ${esc(r)}</button>`).join('')}
+      </div>
     </div>
 
     <div class="meta-row">${metaChips}</div>
@@ -1140,6 +1183,73 @@ async function submitVerdict(status, forcedNote) {
   renderAll();
 }
 
+let _noteSaveTimer = null;
+let _noteDirtyNo = null;
+
+function setNoteSaveState(text, color) {
+  const s = document.getElementById('noteSaveState');
+  if (!s) return;
+  s.textContent = text;
+  s.style.color = color || 'var(--muted)';
+}
+
+function scheduleNoteAutoSave() {
+  _noteDirtyNo = SELECTED_NO;
+  setNoteSaveState('Unsaved...', 'var(--muted)');
+  clearTimeout(_noteSaveTimer);
+  _noteSaveTimer = setTimeout(() => { _noteSaveTimer = null; saveNoteOnly(true); }, 650);
+}
+
+function flushNoteAutoSave() {
+  const hadTimer = !!_noteSaveTimer;
+  if (_noteSaveTimer) {
+    clearTimeout(_noteSaveTimer);
+    _noteSaveTimer = null;
+  }
+  if (hadTimer || (_noteDirtyNo !== null && _noteDirtyNo === SELECTED_NO)) {
+    saveNoteOnly(true);
+  }
+}
+
+async function saveNoteOnly(silent = false) {
+  if (_noteSaveTimer) {
+    clearTimeout(_noteSaveTimer);
+    _noteSaveTimer = null;
+  }
+  const targetNo = _noteDirtyNo !== null ? _noteDirtyNo : SELECTED_NO;
+  const it = ALL.find(x => x.reported_no === targetNo);
+  if (!it) { _noteDirtyNo = null; return; }
+  const ta = document.getElementById('verdictInput');
+  const note = ta ? ta.value : (it.verdict || '');
+  if (note.trim() === (it.verdict || '').trim()) {
+    _noteDirtyNo = null;
+    if (SELECTED_NO === targetNo) setNoteSaveState(note.trim() ? '✓ Saved' : '', note.trim() ? '#4ade80' : 'var(--muted)');
+    return;
+  }
+  if (SELECTED_NO === targetNo) setNoteSaveState('Saving...', 'var(--muted)');
+  const res = await fetch('/api/verdict', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ reported_no: it.reported_no, status: it.status, verdict: note }),
+  });
+  if (!res.ok) {
+    if (SELECTED_NO === targetNo) setNoteSaveState('Save failed', '#f87171');
+    toast('Save failed!');
+    return;
+  }
+  const data = await res.json();
+  it.verdict = note.trim();
+  if (data && data.entry && data.entry.reviewed_at) it.reviewed_at = data.entry.reviewed_at;
+  if (_noteDirtyNo === targetNo) _noteDirtyNo = null;
+  if (SELECTED_NO === targetNo) setNoteSaveState('✓ Saved', '#4ade80');
+  if (silent) {
+    renderSidebar();
+  } else {
+    toast(`Saved note for #${it.reported_no}`);
+    renderAll();
+  }
+}
+
 function quickReject(reason) {
   submitVerdict('rejected', reason);
 }
@@ -1162,6 +1272,7 @@ document.addEventListener('keydown', e => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
   const k = e.key.toLowerCase();
   if (k === 'y') submitVerdict('yes');
+  else if (k === 'b' || k === '?') submitVerdict('maybe');
   else if (k === 'm') submitVerdict('messaged');
   else if (k === 'n') submitVerdict('rejected');
   else if (k === 'o') {
